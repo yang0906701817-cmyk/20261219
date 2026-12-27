@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>我要成為桌球王</title>
+
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" type="text/css" href="style.css">
+
+    <script src="libraries/p5.min.js"></script>
+    <script src="libraries/p5.sound.min.js"></script>
+    <script src="js/config.js"></script>
+    <script src="js/avatar.js"></script>
+    <script src="js/feedback.js"></script>
+    <script src="js/chat.js"></script>
+    <script src="js/arena.js"></script>
+    <script src="js/audio-manager.js"></script>
+    <script src="js/pixel-sprites.js"></script>
+    <script src="js/game-state.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/games/rally-hall.js"></script>
+    <script src="js/games/encyclopedia-hall.js"></script>
+    <script src="js/games/energy-hall.js"></script>
+    <script src="js/games/referee-hall.js"></script>
+    <script src="js/games/workshophall.js"></script>
+    <script src="js/scenes.js"></script>
+  </head>
+
+  <body class="pixel-theme">
+    <input id="chatInput" class="chat-input" type="text" maxlength="60" placeholder="輸入訊息後按 Enter" aria-label="聊天室訊息" />
+    <script src="sketch.js"></script>
+    <!-- Three.js 體素海域外殼（放在 sketch.js 之後） -->
+    <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+    <script src="js/voxel-sea.js"></script>
+    <script>
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () {
+          if (typeof Scenes !== "undefined" && Scenes.ensureFontStyle) {
+            Scenes.ensureFontStyle();
+          }
+        });
+      }
+    </script>
+  </body>
+</html>
