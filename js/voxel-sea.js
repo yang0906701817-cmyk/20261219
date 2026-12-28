@@ -537,10 +537,14 @@ var VoxelSea = {
     this.introCutsceneEl.style.display = "flex"; titleEl.textContent = frames[0].title; subEl.textContent = frames[0].sub;
     if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; }
     this.cutsceneTimer = setInterval(function () {
-      idx += 1; if (idx < frames.length) { titleEl.textContent = frames[idx].title; subEl.textContent = frames[idx].sub; self.playSfx(idx === 2 ? "win" : "land"); }
-      else self.finishIntroCutscene();
-    this.lives = this.maxLives;
-    this.failEndingOpen = false;
+      idx += 1;
+      if (idx < frames.length) {
+        titleEl.textContent = frames[idx].title;
+        subEl.textContent = frames[idx].sub;
+        self.playSfx(idx === 2 ? "win" : "land");
+      } else {
+        self.finishIntroCutscene();
+      }
     }, 2100);
   },
 
@@ -2525,11 +2529,15 @@ createTouchControls: function () {
   syncUI: function () {
     this.pollEncyclopediaQuizSfx();
     var sceneName = typeof GameState !== "undefined" ? GameState.scene : "lobby";
-    var inLobby = sceneName === "lobby" && !GameState.doorTransition;
+    var inLobby = sceneName === "lobby" && !(typeof GameState !== "undefined" && GameState.doorTransition);
 
     if (sceneName !== this.lastScene) {
-      var wasHall = this.lastScene === "hall"; this.lastScene = sceneName;
-      if (wasHall && inLobby) { var self = this; this.smoothTransition(function () { self.placePlayerOnIsland(self.currentIslandIdx, 0, 20); }); }
+      var wasHall = this.lastScene === "hall";
+      this.lastScene = sceneName;
+      if (wasHall && inLobby) {
+        var self = this;
+        this.smoothTransition(function () { self.placePlayerOnIsland(self.currentIslandIdx, 0, 20); });
+      }
       this.syncOceanSound(inLobby);
     }
 
@@ -2539,34 +2547,82 @@ createTouchControls: function () {
       if (this.currentTrack !== desiredTrack || !this.bgmTimer) this.startBgm(desiredTrack);
     }
 
-    this.overlayEl.style.display = inLobby ? "block" : "none";
-    var p5Canvas = document.querySelector("canvas.p5Canvas"); if (p5Canvas) p5Canvas.style.visibility = inLobby ? "hidden" : "visible";
+    if (this.overlayEl) this.overlayEl.style.display = inLobby ? "block" : "none";
+    var p5Canvas = document.querySelector("canvas.p5Canvas");
+    if (p5Canvas) p5Canvas.style.visibility = inLobby ? "hidden" : "visible";
 
     // 等前導動畫結束且真正進入 3D 主島後，才顯示並啟動全程計時器
-    if (this.cutsceneDone && inLobby && !this.gameTimerRunning && !this.gameTimerFinished && !this.failEndingOpen && (!this.endingEl || this.endingEl.style.display !== "block")) {
+    if (
+      this.cutsceneDone &&
+      inLobby &&
+      !this.gameTimerRunning &&
+      !this.gameTimerFinished &&
+      !this.failEndingOpen &&
+      (!this.endingEl || this.endingEl.style.display !== "block")
+    ) {
       this.gameTimerSec = 0;
       this.gameTimerRunning = true;
       this.lastTimerTick = performance.now();
       this.updateTimerUI();
     }
-    if (this.timerEl) this.timerEl.style.display = (this.cutsceneDone && (this.gameTimerRunning || this.gameTimerFinished)) ? "flex" : "none";
+    if (this.timerEl) {
+      this.timerEl.style.display = (this.cutsceneDone && (this.gameTimerRunning || this.gameTimerFinished)) ? "flex" : "none";
+    }
 
-    var stamps = this.getFiveStampCount(), sailBtn = document.getElementById("voxel-sail-home-btn");
-    if (sailBtn) sailBtn.style.display = stamps >= 5 && this.currentIslandIdx !== 0 ? "inline-block" : "none";
+    var showLobbyUi = inLobby && this.cutsceneDone;
+    if (this.topBarEl) this.topBarEl.style.display = showLobbyUi ? "flex" : "none";
+    if (this.hudEl) this.hudEl.style.display = showLobbyUi ? "flex" : "none";
+    if (this.minimapEl) this.minimapEl.style.display = showLobbyUi ? "flex" : "none";
+
+    if (!inLobby) {
+      if (this.endingEl) this.endingEl.style.display = "none";
+      if (this.bigMapEl) this.bigMapEl.style.display = "none";
+      if (this.wardrobeModalEl) this.wardrobeModalEl.style.display = "none";
+      if (this.seedModalEl) this.seedModalEl.style.display = "none";
+      if (this.hallBriefEl) this.hallBriefEl.style.display = "none";
+      this.bigMapOpen = false;
+      this.wardrobeOpen = false;
+      this.seedPickerOpen = false;
+      if (!this.failEndingOpen && this.failEndingEl) this.failEndingEl.style.display = "none";
+    }
+
+    var stamps = this.getFiveStampCount();
+    var sailBtn = document.getElementById("voxel-sail-home-btn");
+    if (sailBtn) sailBtn.style.display = (stamps >= 5 && this.currentIslandIdx !== 0) ? "inline-block" : "none";
     if (this.podiumBeacon) this.podiumBeacon.material.opacity = stamps >= 5 ? 0.45 : 0;
 
     var cur = this.islandDefs[this.currentIslandIdx] || this.islandDefs[0];
+    var maxL = (typeof this.maxLives === "number") ? this.maxLives : 3;
+    var curL = (typeof this.lives === "number") ? this.lives : maxL;
     var hearts = "";
-    for (var hi = 0; hi < this.maxLives; hi += 1) hearts += (hi < this.lives ? "❤️" : "🖤");
-    document.getElementById("voxel-hud-status").textContent =
-      (this.mode === "boat" ? "航行中" : cur.name) +
-      "｜印章 " + stamps + "/5｜" + hearts + "｜農作 " + this.inventory.crops;
+    for (var hi = 0; hi < maxL; hi += 1) hearts += (hi < curL ? "❤️" : "🖤");
+    var hudStatusEl = document.getElementById("voxel-hud-status");
+    if (hudStatusEl) {
+      hudStatusEl.textContent =
+        (this.mode === "boat" ? "航行中" : cur.name) +
+        "｜印章 " + stamps + "/5｜" + hearts + "｜農作 " + this.inventory.crops;
+    }
 
-    if (this.nearbyPrompt && showLobbyUi && !this.bigMapOpen && !this.wardrobeOpen && !this.seedPickerOpen && !this.failEndingOpen && this.endingEl.style.display !== "block") {
-      this.interactEl.style.display = "flex"; document.getElementById("voxel-interact-text").textContent = this.nearbyPrompt.label;
-    } else this.interactEl.style.display = "none";
+    if (
+      this.nearbyPrompt &&
+      showLobbyUi &&
+      !this.bigMapOpen &&
+      !this.wardrobeOpen &&
+      !this.seedPickerOpen &&
+      !this.failEndingOpen &&
+      (!this.endingEl || this.endingEl.style.display !== "block")
+    ) {
+      if (this.interactEl) this.interactEl.style.display = "flex";
+      var interactTextEl = document.getElementById("voxel-interact-text");
+      if (interactTextEl) interactTextEl.textContent = this.nearbyPrompt.label;
+    } else if (this.interactEl) {
+      this.interactEl.style.display = "none";
+    }
 
-    if (showLobbyUi) { this.drawMinimap(); if (this.bigMapOpen) this.drawBigMap(); }
+    if (showLobbyUi) {
+      this.drawMinimap();
+      if (this.bigMapOpen) this.drawBigMap();
+    }
     this.syncTouchUI(showLobbyUi);
   },
 
