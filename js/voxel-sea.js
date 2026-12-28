@@ -217,10 +217,13 @@ var VoxelSea = {
     this.camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 2400);
     this.camera.position.set(0, 32, 160);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    var isMobile = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
+    this.isTouchDevice = isMobile;
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: !isMobile, powerPreference: "high-performance" });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = !isMobile; // 手機與平板關閉高耗能陰影，避免黑屏卡死
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
@@ -229,8 +232,10 @@ var VoxelSea = {
     this.hemiLight = new THREE.HemisphereLight(0xf3faff, 0x3b6e8c, 0.98);
     this.sunLight = new THREE.DirectionalLight(0xfff2d6, 1.42);
     this.sunLight.position.set(110, 165, 95);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.castShadow = !isMobile;
+    if (!isMobile) {
+      this.sunLight.shadow.mapSize.set(2048, 2048);
+    }
     var d = 420;
     this.sunLight.shadow.camera.left = -d; this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d; this.sunLight.shadow.camera.bottom = -d;
@@ -573,6 +578,9 @@ createTouchControls: function () {
       btn.addEventListener("pointerup", release);
       btn.addEventListener("pointercancel", release);
       btn.addEventListener("pointerleave", release);
+      btn.addEventListener("touchstart", press, { passive: false });
+      btn.addEventListener("touchend", release, { passive: false });
+      btn.addEventListener("touchcancel", release, { passive: false });
     });
 
     var jumpBtn = document.getElementById("v-touch-jump");
@@ -827,7 +835,8 @@ createTouchControls: function () {
   },
 
   buildFlowingWater: function () {
-    var geo = new THREE.PlaneGeometry(2400, 2400, 120, 120);
+    var segs = this.isTouchDevice ? 36 : 120;
+    var geo = new THREE.PlaneGeometry(2400, 2400, segs, segs);
     geo.rotateX(-Math.PI / 2);
     var pos = geo.attributes.position;
     this.waterBaseY = new Float32Array(pos.count);
@@ -1941,7 +1950,14 @@ createTouchControls: function () {
     document.getElementById("opt-vol").oninput = function (e) { self.masterVolume = Number(e.target.value) / 100; document.getElementById("opt-vol-text").textContent = e.target.value + "%"; if (self.masterGain && self.audioCtx) self.masterGain.gain.setTargetAtTime(self.masterVolume, self.audioCtx.currentTime, 0.05); };
 
     window.addEventListener("resize", function () { if (!self.renderer || !self.camera) return; self.camera.aspect = window.innerWidth / window.innerHeight; self.camera.updateProjectionMatrix(); self.renderer.setSize(window.innerWidth, window.innerHeight); });
-
+    window.addEventListener("orientationchange", function () {
+      setTimeout(function () {
+        if (!self.renderer || !self.camera) return;
+        self.camera.aspect = window.innerWidth / window.innerHeight;
+        self.camera.updateProjectionMatrix();
+        self.renderer.setSize(window.innerWidth, window.innerHeight);
+      }, 250);
+    });
     window.addEventListener("keydown", function (e) {
       if (typeof GameState !== "undefined" && GameState.scene !== "lobby") return;
       var k = e.key.toLowerCase(); self.keys[k] = true;
