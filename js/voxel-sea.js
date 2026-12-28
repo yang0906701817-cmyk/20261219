@@ -405,17 +405,86 @@ var VoxelSea = {
 
   startBgm: function (trackKey) {
     if (this.currentTrack === trackKey && this.bgmTimer) return;
-    this.currentTrack = trackKey; if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; }
-    var melodies = { outside: [523.25, 659.25, 783.99, 659.25, 880, 783.99], hall0: [440, 554.37, 659.25, 880], hall1: [587.33, 739.99, 880, 1046.5], hall2: [493.88, 622.25, 739.99, 987.77], hall3: [349.23, 440, 523.25, 698.46], hall4: [659.25, 783.99, 987.77, 1174.66] };
-    var notes = melodies[trackKey] || melodies.outside, self = this; this.bgmStep = 0;
+    this.currentTrack = trackKey;
+    if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; }
+
+    var tracks = {
+      outside: {
+        label: "3D 海島・悠閒海風",
+        tempo: 340, wave: "sine", bassWave: "triangle", filterFreq: 1800,
+        vol: 0.065, bassVol: 0.032, dur: 0.29,
+        melody: [523.25, 0, 659.25, 587.33, 783.99, 0, 659.25, 0, 698.46, 0, 659.25, 587.33, 523.25, 0, 392.00, 0],
+        bass:   [130.81, 0, 0, 0, 196.00, 0, 0, 0, 174.61, 0, 0, 0, 196.00, 0, 0, 0]
+      },
+      hall0: {
+        label: "百科群島・學院解謎",
+        tempo: 260, wave: "triangle", bassWave: "sine", filterFreq: 1600,
+        vol: 0.055, bassVol: 0.035, dur: 0.17,
+        melody: [392.00, 493.88, 587.33, 0, 659.25, 587.33, 493.88, 0, 523.25, 659.25, 783.99, 0, 739.99, 587.33, 493.88, 0],
+        bass:   [196.00, 0, 146.83, 0, 196.00, 0, 146.83, 0, 130.81, 0, 196.00, 0, 146.83, 0, 196.00, 0]
+      },
+      hall1: {
+        label: "補給礁島・活力接物",
+        tempo: 210, wave: "square", bassWave: "triangle", filterFreq: 1150,
+        vol: 0.028, bassVol: 0.038, dur: 0.14,
+        melody: [523.25, 587.33, 698.46, 0, 698.46, 783.99, 880.00, 0, 932.33, 880.00, 783.99, 698.46, 783.99, 0, 698.46, 0],
+        bass:   [174.61, 0, 261.63, 0, 174.61, 0, 261.63, 0, 233.08, 0, 174.61, 0, 196.00, 0, 261.63, 0]
+      },
+      hall2: {
+        label: "裁判燈塔島・懸疑判決",
+        tempo: 320, wave: "sine", bassWave: "sawtooth", filterFreq: 900,
+        vol: 0.068, bassVol: 0.024, dur: 0.28,
+        melody: [440.00, 0, 523.25, 0, 493.88, 0, 415.30, 0, 440.00, 523.25, 659.25, 0, 587.33, 523.25, 493.88, 0],
+        bass:   [110.00, 0, 0, 110.00, 164.81, 0, 0, 0, 110.00, 0, 0, 110.00, 146.83, 0, 164.81, 0]
+      },
+      hall3: {
+        label: "修復工坊島・齒輪八音盒",
+        tempo: 240, wave: "triangle", bassWave: "square", filterFreq: 2000,
+        vol: 0.052, bassVol: 0.018, dur: 0.11,
+        melody: [587.33, 739.99, 880.00, 739.99, 659.25, 880.00, 739.99, 0, 587.33, 659.25, 739.99, 880.00, 1174.66, 0, 880.00, 0],
+        bass:   [146.83, 0, 220.00, 0, 146.83, 0, 220.00, 0, 196.00, 0, 146.83, 0, 220.00, 0, 146.83, 0]
+      },
+      hall4: {
+        label: "實戰鬥技島・熱血決賽",
+        tempo: 165, wave: "sawtooth", bassWave: "square", filterFreq: 1350,
+        vol: 0.026, bassVol: 0.026, dur: 0.12,
+        melody: [329.63, 329.63, 493.88, 0, 440.00, 392.00, 369.99, 0, 329.63, 392.00, 493.88, 587.33, 659.25, 0, 587.33, 493.88],
+        bass:   [164.81, 0, 164.81, 0, 196.00, 0, 146.83, 0, 164.81, 0, 164.81, 0, 130.81, 0, 146.83, 0]
+      }
+    };
+
+    var cfg = tracks[trackKey] || tracks.outside;
+    var self = this;
+    this.bgmStep = 0;
+    console.log("[VoxelSea BGM] 切換音軌:", trackKey, "-", cfg.label);
+
+    var playTone = function (freq, wave, vol, dur, filterFreq, now) {
+      if (!freq) return;
+      var osc = self.audioCtx.createOscillator();
+      var filter = self.audioCtx.createBiquadFilter();
+      var g = self.audioCtx.createGain();
+      osc.type = wave;
+      osc.frequency.setValueAtTime(freq, now);
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(filterFreq, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(vol, now + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(self.masterGain);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    };
+
     this.bgmTimer = setInterval(function () {
       if (!self.cutsceneDone || !self.bgmEnabled || !self.audioCtx || !self.masterGain || self.audioCtx.state === "suspended") return;
-      var freq = notes[self.bgmStep % notes.length]; self.bgmStep += 1; var now = self.audioCtx.currentTime;
-      var osc = self.audioCtx.createOscillator(), g = self.audioCtx.createGain();
-      osc.type = trackKey === "hall4" ? "triangle" : "sine"; osc.frequency.setValueAtTime(freq, now);
-      g.gain.setValueAtTime(0.055, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-      osc.connect(g); g.connect(self.masterGain); osc.start(now); osc.stop(now + 0.36);
-    }, 450);
+      var idx = self.bgmStep % cfg.melody.length;
+      self.bgmStep += 1;
+      var now = self.audioCtx.currentTime;
+      playTone(cfg.melody[idx], cfg.wave, cfg.vol, cfg.dur, cfg.filterFreq, now);
+      playTone(cfg.bass[idx], cfg.bassWave, cfg.bassVol, cfg.dur * 1.45, Math.min(cfg.filterFreq, 650), now);
+    }, cfg.tempo);
   },
 
   smoothTransition: function (midCallback) {
@@ -2226,9 +2295,13 @@ createTouchControls: function () {
     if (sceneName !== this.lastScene) {
       var wasHall = this.lastScene === "hall"; this.lastScene = sceneName;
       if (wasHall && inLobby) { var self = this; this.smoothTransition(function () { self.placePlayerOnIsland(self.currentIslandIdx, 0, 20); }); }
-      if (!inLobby && this.cutsceneDone) this.startBgm("hall" + (GameState.hallIndex || 0));
-      else if (inLobby && this.cutsceneDone) this.startBgm("outside");
       this.syncOceanSound(inLobby);
+    }
+
+    if (this.cutsceneDone) {
+      var hIdx = (typeof GameState !== "undefined" && GameState.hallIndex >= 0) ? GameState.hallIndex : 0;
+      var desiredTrack = inLobby ? "outside" : ("hall" + hIdx);
+      if (this.currentTrack !== desiredTrack || !this.bgmTimer) this.startBgm(desiredTrack);
     }
 
     this.overlayEl.style.display = inLobby ? "block" : "none";
