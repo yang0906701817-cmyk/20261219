@@ -14,6 +14,8 @@ var VoxelSea = {
   hudEl: null,
   interactEl: null,
   endingEl: null,
+  failEndingEl: null,
+  failEndingOpen: false,
   minimapEl: null,
   minimapCanvas: null,
   bigMapEl: null,
@@ -33,6 +35,9 @@ var VoxelSea = {
   gameTimerRunning: false,
   gameTimerFinished: false,
   lastTimerTick: 0,
+  timeLimitSec: 600, // 限時 10 分鐘（600 秒）；不想限時請改為 0
+  lives: 3,
+  maxLives: 3,
 
   bigMapOpen: false,
   wardrobeOpen: false,
@@ -49,6 +54,7 @@ var VoxelSea = {
   firstYaw: 0,
   firstPitch: 0,
   isDraggingOrbit: false,
+  orbitPointerId: null,
   lastPointerX: 0,
   lastPointerY: 0,
   screenShake: 0,
@@ -120,6 +126,7 @@ var VoxelSea = {
   textures: {},
   hemiLight: null,
   sunLight: null,
+  fillLight: null,
   rainPoints: null,
   explosions: [],
   waterGeo: null,
@@ -206,6 +213,12 @@ var VoxelSea = {
     if (this.initialized || typeof THREE === "undefined") return;
     this.initialized = true;
 
+    this.isTouchDevice =
+      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+      /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent || "") ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    var isMobile = this.isTouchDevice;
+
     this.installLegacyGuards();
     this.createUI();
     this.buildProceduralTextures();
@@ -217,13 +230,10 @@ var VoxelSea = {
     this.camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 2400);
     this.camera.position.set(0, 32, 160);
 
-    var isMobile = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
-    this.isTouchDevice = isMobile;
-
     this.renderer = new THREE.WebGLRenderer({ antialias: !isMobile, powerPreference: "high-performance" });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = !isMobile; // 手機與平板關閉高耗能陰影，避免黑屏卡死
+    this.renderer.shadowMap.enabled = !isMobile;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
@@ -240,9 +250,9 @@ var VoxelSea = {
     this.sunLight.shadow.camera.left = -d; this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d; this.sunLight.shadow.camera.bottom = -d;
 
-    var fill = new THREE.DirectionalLight(0x7cc6fe, 0.36);
-    fill.position.set(-120, 52, -100);
-    this.scene.add(this.hemiLight, this.sunLight, fill);
+   this.fillLight = new THREE.DirectionalLight(0x7cc6fe, 0.36);
+    this.fillLight.position.set(-120, 52, -100);
+    this.scene.add(this.hemiLight, this.sunLight, this.fillLight);
 
     this.buildFlowingWater();
     this.buildRainSystem();
@@ -275,7 +285,14 @@ var VoxelSea = {
   updateTimerUI: function () {
     if (!this.timerEl) return;
     var timeText = document.getElementById("voxel-timer-text");
-    if (timeText) timeText.textContent = this.formatGameTime(this.gameTimerSec);
+    if (!timeText) return;
+    if (this.timeLimitSec > 0) {
+      timeText.textContent = this.formatGameTime(this.gameTimerSec) + " / " + this.formatGameTime(this.timeLimitSec);
+      this.timerEl.style.borderColor = (this.timeLimitSec - this.gameTimerSec <= 60) ? "#ef4444" : "#ffd166";
+    } else {
+      timeText.textContent = this.formatGameTime(this.gameTimerSec);
+      this.timerEl.style.borderColor = "#ffd166";
+    }
   },
 
   showToast: function (msg) {
@@ -369,6 +386,21 @@ var VoxelSea = {
       var eg = this.audioCtx.createGain(); eg.gain.setValueAtTime(0.45, now); eg.gain.exponentialRampToValueAtTime(0.001, now + 0.54);
       noise.connect(lp); lp.connect(eg); eg.connect(this.masterGain); noise.start(now); return;
     }
+    if (kind === "fail") {
+      var selfSfx = this;
+      [392.0, 329.63, 261.63, 196.0].forEach(function (freq, idx) {
+        var o = selfSfx.audioCtx.createOscillator();
+        var g = selfSfx.audioCtx.createGain();
+        o.type = "triangle";
+        o.frequency.setValueAtTime(freq, now + idx * 0.14);
+        g.gain.setValueAtTime(0.0001, now + idx * 0.14);
+        g.gain.linearRampToValueAtTime(0.16, now + idx * 0.14 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.24);
+        o.connect(g); g.connect(selfSfx.masterGain);
+        o.start(now + idx * 0.14); o.stop(now + idx * 0.14 + 0.26);
+      });
+      return;
+    }
     if (kind === "correct") { osc.type = "triangle"; osc.frequency.setValueAtTime(587.33, now); osc.frequency.setValueAtTime(880, now + 0.09); gain.gain.setValueAtTime(0.18, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28); osc.start(now); osc.stop(now + 0.29); return; }
     if (kind === "wrong") { osc.type = "sawtooth"; osc.frequency.setValueAtTime(290, now); osc.frequency.exponentialRampToValueAtTime(145, now + 0.28); gain.gain.setValueAtTime(0.14, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3); osc.start(now); osc.stop(now + 0.31); return; }
     if (kind === "quizOpen") { osc.type = "sine"; osc.frequency.setValueAtTime(520, now); osc.frequency.exponentialRampToValueAtTime(760, now + 0.12); gain.gain.setValueAtTime(0.11, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14); osc.start(now); osc.stop(now + 0.15); return; }
@@ -383,6 +415,8 @@ var VoxelSea = {
   hookEncyclopediaSfx: function () {
     if (this.encyclopediaHooked) return; this.encyclopediaHooked = true; var self = this;
     window.addEventListener("keydown", function (e) {
+      var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (typeof GameState !== "undefined" && GameState.scene === "hall" && GameState.hallIndex === 0) {
         if (e.key === " " || e.code === "Space" || e.key === "ArrowUp" || e.key === "w" || e.key === "W") self.playSfx("jump");
         else if (["a", "d", "ArrowLeft", "ArrowRight"].indexOf(e.key) >= 0) self.playSfx("step");
@@ -505,6 +539,8 @@ var VoxelSea = {
     this.cutsceneTimer = setInterval(function () {
       idx += 1; if (idx < frames.length) { titleEl.textContent = frames[idx].title; subEl.textContent = frames[idx].sub; self.playSfx(idx === 2 ? "win" : "land"); }
       else self.finishIntroCutscene();
+    this.lives = this.maxLives;
+    this.failEndingOpen = false;
     }, 2100);
   },
 
@@ -576,7 +612,7 @@ var VoxelSea = {
     var mmCanvas = document.createElement("canvas"); mmCanvas.width = 166; mmCanvas.height = 166; mmCanvas.style.cssText = "border-radius:10px;background:#1c6ea4;display:block;cursor:pointer;";
     mmBox.appendChild(mmCanvas); document.body.appendChild(mmBox); this.minimapEl = mmBox; this.minimapCanvas = mmCanvas;
 
-    var bigMap = document.createElement("div"); bigMap.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:82;display:none;width:min(680px,56vw);height:min(540px,66vh);flex-direction:column;gap:10px;padding:16px 18px;border-radius:20px;border:3px solid #ffd166;background:rgba(13,34,56,0.96);color:#fffdf7;font-family:sans-serif;";
+    var bigMap = document.createElement("div"); bigMap.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:82;display:none;width:min(680px,88vw);height:min(540px,82vh);flex-direction:column;gap:10px;padding:16px 18px;border-radius:20px;border:3px solid #ffd166;background:rgba(13,34,56,0.96);color:#fffdf7;font-family:sans-serif;";
     bigMap.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;"><div style="font-size:17px;font-weight:900;color:#ffd166;">群島總覽地圖（左鍵點擊島嶼查看說明）</div><button id="bigmap-close-btn" style="padding:5px 14px;border-radius:999px;border:none;background:#ffd166;color:#1e293b;font-weight:800;cursor:pointer;">關閉 (M)</button></div>' +
       '<canvas id="bigmap-canvas" width="520" height="310" style="width:100%;flex:1;min-height:190px;border-radius:14px;background:#18649b;cursor:pointer;"></canvas>' +
       '<div id="bigmap-info" style="padding:10px 14px;border-radius:12px;background:rgba(255,253,247,0.12);font-size:13px;line-height:1.55;">點擊任一座島嶼查看關卡說明。</div>';
@@ -597,43 +633,90 @@ var VoxelSea = {
     var ending = document.createElement("div"); ending.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:75;display:none;width:min(440px,90vw);padding:26px;border-radius:22px;border:3px solid #d97706;background:#fffdf7;font-family:sans-serif;color:#3d312a;text-align:center;";
     ending.innerHTML = '<div style="font-size:26px;font-weight:900;color:#d97706;margin-bottom:8px;">登上頒獎台・桌球王誕生！</div><div style="font-size:14px;line-height:1.65;margin-bottom:10px;">五座島嶼印章全數收集完成！</div><div id="voxel-ending-time" style="font-size:17px;font-weight:900;color:#0f4c81;margin-bottom:18px;"></div><button id="voxel-replay-btn" style="padding:10px 26px;border-radius:999px;border:none;background:#4a7c59;color:#fff;font-size:16px;font-weight:800;cursor:pointer;">再玩一次</button>';
     document.body.appendChild(ending); this.endingEl = ending;
+    var failEnding = document.createElement("div");
+    failEnding.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:96;display:none;width:min(440px,90vw);padding:24px;border-radius:22px;border:3px solid #dc2626;background:#fffdf7;font-family:sans-serif;color:#3d312a;text-align:center;box-shadow:0 16px 40px rgba(0,0,0,0.42);";
+    failEnding.innerHTML =
+      '<div id="voxel-fail-title" style="font-size:24px;font-weight:900;color:#dc2626;margin-bottom:8px;">挑戰失敗</div>' +
+      '<div id="voxel-fail-desc" style="font-size:14px;line-height:1.65;margin-bottom:10px;color:#475569;"></div>' +
+      '<div id="voxel-fail-stats" style="font-size:14px;font-weight:800;color:#0f4c81;margin-bottom:18px;"></div>' +
+      '<div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">' +
+        '<button id="voxel-fail-retry-btn" style="padding:10px 20px;border-radius:999px;border:none;background:#0f4c81;color:#fff;font-size:14px;font-weight:800;cursor:pointer;">保留印章繼續</button>' +
+        '<button id="voxel-fail-reset-btn" style="padding:10px 20px;border-radius:999px;border:1px solid #dc2626;background:#fee2e2;color:#b91c1c;font-size:14px;font-weight:800;cursor:pointer;">從頭再玩一次</button>' +
+      '</div>';
+    document.body.appendChild(failEnding);
+    this.failEndingEl = failEnding;
     this.createTouchControls();
   },
 createTouchControls: function () {
-    this.isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
     if (!this.isTouchDevice) return;
 
-    // 觸控裝置防網頁滑動，並把小地圖移到左上角避開左手操作區
     this.overlayEl.style.touchAction = "none";
+
+    // 縮小觸控端 UI 並避開橫放手機左右拇指操作區
+    if (this.timerEl) {
+      this.timerEl.style.top = "8px";
+      this.timerEl.style.padding = "4px 11px";
+      this.timerEl.style.fontSize = "12px";
+    }
+    if (this.topBarEl) {
+      this.topBarEl.style.top = "8px";
+      this.topBarEl.style.right = "8px";
+      this.topBarEl.style.padding = "3px 4px";
+    }
     if (this.minimapEl) {
       this.minimapEl.style.bottom = "auto";
-      this.minimapEl.style.top = "12px";
-      this.minimapEl.style.left = "12px";
+      this.minimapEl.style.top = "8px";
+      this.minimapEl.style.left = "8px";
+      this.minimapEl.style.padding = "5px";
+      this.minimapEl.style.fontSize = "10px";
+      var compass = document.getElementById("voxel-compass-text");
+      if (compass) {
+        compass.style.maxWidth = "96px";
+        compass.style.overflow = "hidden";
+        compass.style.textOverflow = "ellipsis";
+      }
+      var mmCv = this.minimapEl.querySelector("canvas");
+      if (mmCv) {
+        mmCv.style.width = "96px";
+        mmCv.style.height = "96px";
+      }
+    }
+    if (this.hudEl) {
+      this.hudEl.style.bottom = "8px";
+      this.hudEl.style.padding = "4px 9px";
+      this.hudEl.style.fontSize = "10px";
+      this.hudEl.style.gap = "5px";
+      this.hudEl.style.whiteSpace = "nowrap";
+    }
+    if (this.interactEl) {
+      this.interactEl.style.bottom = "50px";
+      this.interactEl.style.padding = "6px 14px";
+      this.interactEl.style.fontSize = "12px";
     }
 
-    // 1. 直向螢幕提示遮罩（平板與手機須橫放才能玩）
+    // 1. 直向提示遮罩（手機與平板須橫放才能玩）
     var rot = document.createElement("div");
-    rot.style.cssText = "position:fixed;inset:0;z-index:120;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(15,23,42,0.96);color:#fffdf7;font-family:sans-serif;text-align:center;padding:24px;";
+    rot.style.cssText = "position:fixed;inset:0;z-index:120;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(15,23,42,0.96);color:#fffdf7;font-family:sans-serif;text-align:center;padding:24px;touch-action:none;";
     rot.innerHTML = '<div style="font-size:48px;margin-bottom:14px;">📱🔄</div>' +
       '<div style="font-size:22px;font-weight:900;color:#ffd166;margin-bottom:8px;">請將手機或平板橫放</div>' +
-      '<div style="font-size:14px;color:#cbd5e1;">本遊戲支援觸控操作，請旋轉為橫向螢幕即可開始遊玩！</div>';
+      '<div style="font-size:14px;color:#cbd5e1;">旋轉為橫向螢幕後即可開始遊玩！</div>';
     document.body.appendChild(rot);
     this.rotatePromptEl = rot;
 
-    // 2. 虛擬方向鍵 + 跳躍 / 互動按鈕
+    // 2. 橫向精簡尺寸虛擬方向鍵 + 互動／跳躍鈕
     var wrap = document.createElement("div");
-    wrap.style.cssText = "position:fixed;inset:0;z-index:55;display:none;pointer-events:none;user-select:none;-webkit-user-select:none;";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:55;display:none;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;";
 
-    var btnStyle = "width:54px;height:54px;border-radius:14px;border:2px solid rgba(255,253,247,0.85);background:rgba(15,23,42,0.58);color:#fff;font-size:20px;font-weight:900;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;";
+    var btnStyle = "width:46px;height:46px;border-radius:12px;border:2px solid rgba(255,253,247,0.85);background:rgba(15,23,42,0.58);color:#fff;font-size:18px;font-weight:900;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;";
     wrap.innerHTML =
-      '<div style="position:absolute;left:22px;bottom:22px;display:grid;grid-template-columns:54px 54px 54px;grid-template-rows:54px 54px 54px;gap:6px;">' +
+      '<div style="position:absolute;left:14px;bottom:14px;display:grid;grid-template-columns:46px 46px 46px;grid-template-rows:46px 46px 46px;gap:5px;">' +
         '<div></div><button data-key="w" class="v-touch-key" style="' + btnStyle + '">▲</button><div></div>' +
         '<button data-key="a" class="v-touch-key" style="' + btnStyle + '">◀</button><div></div><button data-key="d" class="v-touch-key" style="' + btnStyle + '">▶</button>' +
         '<div></div><button data-key="s" class="v-touch-key" style="' + btnStyle + '">▼</button><div></div>' +
       '</div>' +
-      '<div style="position:absolute;right:24px;bottom:26px;display:flex;gap:12px;align-items:center;">' +
-        '<button id="v-touch-interact" style="width:66px;height:66px;border-radius:50%;border:2px solid #ffd166;background:rgba(74,124,89,0.85);color:#fff;font-size:15px;font-weight:900;pointer-events:auto;touch-action:none;">互動</button>' +
-        '<button id="v-touch-jump" style="width:66px;height:66px;border-radius:50%;border:2px solid #fffdf7;background:rgba(37,99,235,0.82);color:#fff;font-size:15px;font-weight:900;pointer-events:auto;touch-action:none;">跳躍</button>' +
+      '<div style="position:absolute;right:14px;bottom:18px;display:flex;gap:10px;align-items:center;">' +
+        '<button id="v-touch-interact" style="width:58px;height:58px;border-radius:50%;border:2px solid #ffd166;background:rgba(74,124,89,0.86);color:#fff;font-size:14px;font-weight:900;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;">互動</button>' +
+        '<button id="v-touch-jump" style="width:58px;height:58px;border-radius:50%;border:2px solid #fffdf7;background:rgba(37,99,235,0.84);color:#fff;font-size:14px;font-weight:900;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;">跳躍</button>' +
       '</div>';
     document.body.appendChild(wrap);
     this.touchControlsEl = wrap;
@@ -652,29 +735,44 @@ createTouchControls: function () {
       btn.addEventListener("touchcancel", release, { passive: false });
     });
 
-    var jumpBtn = document.getElementById("v-touch-jump");
-    jumpBtn.addEventListener("pointerdown", function (e) {
+    var lastJumpAt = 0;
+    var doJump = function (e) {
       e.preventDefault(); e.stopPropagation();
-      if (self.mode === "island" && self.isGrounded && self.cutsceneDone) {
+      var now = Date.now();
+      if (now - lastJumpAt < 120) return;
+      lastJumpAt = now;
+      if (self.mode === "island" && self.isGrounded && self.cutsceneDone && !self.failEndingOpen && self.endingEl.style.display !== "block") {
         self.playerVy = 12.5; self.isGrounded = false; self.playSfx("jump");
       }
-    });
+    };
+    var jumpBtn = document.getElementById("v-touch-jump");
+    jumpBtn.addEventListener("pointerdown", doJump);
+    jumpBtn.addEventListener("touchstart", doJump, { passive: false });
 
-    var actBtn = document.getElementById("v-touch-interact");
-    actBtn.addEventListener("pointerdown", function (e) {
+    var lastActAt = 0;
+    var doInteract = function (e) {
       e.preventDefault(); e.stopPropagation();
-      self.triggerInteract();
-    });
+      var now = Date.now();
+      if (now - lastActAt < 120) return;
+      lastActAt = now;
+      if (!self.failEndingOpen && self.endingEl.style.display !== "block") {
+        self.triggerInteract();
+      }
+    };
+    var actBtn = document.getElementById("v-touch-interact");
+    actBtn.addEventListener("pointerdown", doInteract);
+    actBtn.addEventListener("touchstart", doInteract, { passive: false });
   },
 
   syncTouchUI: function (showLobbyUi) {
     if (!this.isTouchDevice) return;
     var isPortrait = window.innerHeight > window.innerWidth;
+    if (isPortrait) this.keys = {};
     if (this.rotatePromptEl) {
       this.rotatePromptEl.style.display = isPortrait ? "flex" : "none";
     }
     if (this.touchControlsEl) {
-      var canShow = showLobbyUi && !isPortrait && !this.bigMapOpen && !this.wardrobeOpen && !this.seedPickerOpen && this.hallBriefEl.style.display !== "block";
+      var canShow = showLobbyUi && !isPortrait && !this.bigMapOpen && !this.wardrobeOpen && !this.seedPickerOpen && this.hallBriefEl.style.display !== "block" && this.endingEl.style.display !== "block" && !this.failEndingOpen;
       this.touchControlsEl.style.display = canShow ? "block" : "none";
     }
   },
@@ -777,7 +875,7 @@ createTouchControls: function () {
   },
 
   buildRainSystem: function () {
-    var count = 900, pos = new Float32Array(count * 3);
+    var count = this.isTouchDevice ? 300 : 900, pos = new Float32Array(count * 3);
     for (var i = 0; i < count; i += 1) { pos[i * 3] = (Math.random() - 0.5) * 420; pos[i * 3 + 1] = Math.random() * 110; pos[i * 3 + 2] = (Math.random() - 0.5) * 420; }
     var geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     var pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xdbeafe, size: 1.2, transparent: true, opacity: 0.72 }));
@@ -789,21 +887,43 @@ createTouchControls: function () {
       this.scene.background.setHex(0x88d2fc); this.scene.fog.color.setHex(0xb8e6ff); this.scene.fog.density = 0.0011;
       if (this.rainPoints) this.rainPoints.visible = false;
       this.hemiLight.intensity = 0.98; this.sunLight.intensity = 1.42;
+      if (this.fillLight) this.fillLight.intensity = 0.36;
+      if (this.waterMat) {
+        this.waterMat.roughness = 0.16;
+        this.waterMat.metalness = 0.22;
+        this.waterMat.color.setHex(0x1a86b8);
+        if (this.waterMat.normalScale) this.waterMat.normalScale.set(0.55, 0.55);
+      }
       this.isNightNow = false;
       if (this.lighthouseBeamGroup) this.lighthouseBeamGroup.visible = false;
       if (this.lighthouseGlowSprite) this.lighthouseGlowSprite.visible = false;
+      if (this.lighthouseBulb) this.lighthouseBulb.visible = false;
       return;
     }
     if (this.timeMode === "auto") this.dayClock = (this.dayClock + dt * 0.012) % 1;
     var factor = this.timeMode === "day" ? 1 : (this.timeMode === "night" ? 0 : 0.5 + 0.5 * Math.sin(this.dayClock * Math.PI * 2));
-    var sky = new THREE.Color().setHSL(0.56, 0.65, 0.14 + factor * 0.62);
+    var sky = new THREE.Color().setHSL(0.56, 0.65, 0.09 + factor * 0.65);
     this.scene.background.copy(sky);
-    this.hemiLight.intensity = 0.35 + factor * 0.68;
-    this.sunLight.intensity = 0.25 + factor * 1.22;
 
-    this.isNightNow = factor < 0.48;
+    // 夜晚壓低直射光與海面反光，避免海面泛白
+    this.hemiLight.intensity = 0.20 + factor * 0.78;
+    this.sunLight.intensity = factor < 0.25 ? 0.0 : (factor - 0.25) * 1.9;
+    if (this.fillLight) this.fillLight.intensity = factor * 0.36;
+
+    if (this.waterMat) {
+      this.waterMat.roughness = 0.94 - factor * 0.78;
+      this.waterMat.metalness = factor * 0.22;
+      this.waterMat.color.setHex(0x061626).lerp(new THREE.Color(0x1a86b8), factor);
+      if (this.waterMat.normalScale) {
+        var ns = 0.08 + factor * 0.47;
+        this.waterMat.normalScale.set(ns, ns);
+      }
+    }
+
+    this.isNightNow = factor < 0.45;
     if (this.lighthouseBeamGroup) this.lighthouseBeamGroup.visible = this.isNightNow;
     if (this.lighthouseGlowSprite) this.lighthouseGlowSprite.visible = this.isNightNow;
+    if (this.lighthouseBulb) this.lighthouseBulb.visible = this.isNightNow;
 
     if (this.weatherMode === "rain") {
       if (this.rainPoints) {
@@ -822,7 +942,7 @@ createTouchControls: function () {
       this.scene.fog.color.setHex(0xcbd5e1); this.scene.fog.density = 0.0046;
     } else {
       if (this.rainPoints) this.rainPoints.visible = false;
-      this.scene.fog.color.copy(sky).lerp(new THREE.Color(0xffffff), 0.35);
+      this.scene.fog.color.copy(sky).lerp(new THREE.Color(0xffffff), factor * 0.35);
       this.scene.fog.density = 0.0011 + Math.sin(t * 0.2) * 0.0001;
     }
   },
@@ -903,8 +1023,8 @@ createTouchControls: function () {
     return new THREE.CanvasTexture(c);
   },
 
-  buildFlowingWater: function () {
-    var segs = this.isTouchDevice ? 36 : 120;
+ buildFlowingWater: function () {
+    var segs = this.isTouchDevice ? 24 : 120;
     var geo = new THREE.PlaneGeometry(2400, 2400, segs, segs);
     geo.rotateX(-Math.PI / 2);
     var pos = geo.attributes.position;
@@ -922,13 +1042,19 @@ createTouchControls: function () {
 
     var mesh = new THREE.Mesh(geo, this.waterMat);
     mesh.position.y = -0.8;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = !this.isTouchDevice;
     this.scene.add(mesh);
     this.waterGeo = geo;
   },
 
   updateFlowingWater: function (t) {
-    if (!this.waterGeo || !this.waterBaseY) return;
+    if (this.waterBumpTex) {
+      this.waterBumpTex.offset.x = (t * 0.018) % 1;
+      this.waterBumpTex.offset.y = (t * 0.012) % 1;
+    }
+    // 手機與平板僅用波紋法線貼圖滾動，跳過每幀大量頂點重算以免卡頓
+    if (this.isTouchDevice || !this.waterGeo || !this.waterBaseY) return;
+
     var pos = this.waterGeo.attributes.position;
     for (var i = 0; i < pos.count; i += 1) {
       var x = pos.getX(i), z = pos.getZ(i);
@@ -938,11 +1064,6 @@ createTouchControls: function () {
     }
     pos.needsUpdate = true;
     this.waterGeo.computeVertexNormals();
-
-    if (this.waterBumpTex) {
-      this.waterBumpTex.offset.x = (t * 0.018) % 1;
-      this.waterBumpTex.offset.y = (t * 0.012) % 1;
-    }
   },
 
   buildClouds: function () {
@@ -1949,33 +2070,113 @@ createTouchControls: function () {
  }
   },
 
+  triggerFailureEnding: function (reason) {
+    if (this.failEndingOpen || (this.endingEl && this.endingEl.style.display === "block")) return;
+    this.failEndingOpen = true;
+    this.gameTimerRunning = false;
+    this.gameTimerFinished = true;
+    this.keys = {};
+    this.isDraggingOrbit = false;
+    this.orbitPointerId = null;
+    this.nearbyPrompt = null;
+    this.bigMapOpen = false;
+    if (this.bigMapEl) this.bigMapEl.style.display = "none";
+    this.wardrobeOpen = false;
+    if (this.wardrobeModalEl) this.wardrobeModalEl.style.display = "none";
+    this.closeSeedPicker();
+    this.closeHallBrief();
+    this.updateTimerUI();
+
+    var titleEl = document.getElementById("voxel-fail-title");
+    var descEl = document.getElementById("voxel-fail-desc");
+    var statsEl = document.getElementById("voxel-fail-stats");
+    if (reason === "timeout") {
+      if (titleEl) titleEl.textContent = "時間到・挑戰失敗";
+      if (descEl) descEl.textContent = "超過限時 " + this.formatGameTime(this.timeLimitSec) + "，本次桌球王征途暫時落幕！你可以保留印章重新計時再戰，或從頭開始。";
+    } else {
+      if (titleEl) titleEl.textContent = "船隻沉沒・挑戰失敗";
+      if (descEl) descEl.textContent = "生命值歸零，你的小船在海域中被撞毀！你可以保留印章回到主島重整出發，或從頭開始。";
+    }
+    if (statsEl) {
+      statsEl.textContent = "已收集印章 " + this.getFiveStampCount() + "/5 ｜ 耗時 " + this.formatGameTime(this.gameTimerSec) + " ｜ 農作 " + this.inventory.crops;
+    }
+
+    if (this.failEndingEl) this.failEndingEl.style.display = "block";
+    if (this.touchControlsEl) this.touchControlsEl.style.display = "none";
+    this.playSfx("fail");
+  },
+
+  retryAfterFailure: function () {
+    var self = this;
+    var timedOut = this.timeLimitSec > 0 && this.gameTimerSec >= this.timeLimitSec;
+    this.failEndingOpen = false;
+    if (this.failEndingEl) this.failEndingEl.style.display = "none";
+    this.keys = {};
+    this.lives = this.maxLives;
+    this.ramCooldown = 2.0;
+    if (timedOut) this.gameTimerSec = 0;
+    this.gameTimerFinished = false;
+    this.gameTimerRunning = true;
+    this.lastTimerTick = performance.now();
+    this.updateTimerUI();
+    this.playSfx("click");
+    this.smoothTransition(function () {
+      if (typeof GameState !== "undefined") GameState.scene = "lobby";
+      self.placePlayerOnIsland(0, 0, 20);
+      self.showToast("已補滿生命並返回主島，印章進度已保留！");
+    });
+  },
+
   resetWholeGame: function () {
-    var self = this; this.endingEl.style.display = "none"; this.keys = {};
+    var self = this;
+    this.failEndingOpen = false;
+    if (this.failEndingEl) this.failEndingEl.style.display = "none";
+    if (this.endingEl) this.endingEl.style.display = "none";
+    this.keys = {};
+    this.lives = this.maxLives;
+    this.ramCooldown = 0;
+    this.inventory.crops = 0;
+    for (var i = 0; i < this.farmPlots.length; i += 1) {
+      var fp = this.farmPlots[i];
+      fp.state = "empty"; fp.seed = null; fp.progress = 0;
+      fp.plant.visible = false; fp.soil.material.color.setHex(0x5c3a21);
+    }
     this.gameTimerSec = 0;
     this.gameTimerFinished = false;
     this.gameTimerRunning = true;
     this.lastTimerTick = performance.now();
     this.updateTimerUI();
-    this.smoothTransition(function () { if (typeof GameState !== "undefined" && GameState.reset) GameState.reset(); GameState.scene = "lobby"; self.placePlayerOnIsland(0, 0, 20); });
+    this.smoothTransition(function () {
+      if (typeof GameState !== "undefined" && GameState.reset) GameState.reset();
+      if (typeof GameState !== "undefined") GameState.scene = "lobby";
+      self.placePlayerOnIsland(0, 0, 20);
+    });
   },
-
   bindEvents: function () {
     var self = this;
-    [this.topBarEl, this.hudEl, this.interactEl, this.endingEl, this.minimapEl, this.bigMapEl, this.hallBriefEl, this.wardrobeModalEl, this.seedModalEl].forEach(function (el) {
+    [this.topBarEl, this.hudEl, this.interactEl, this.endingEl, this.failEndingEl, this.minimapEl, this.bigMapEl, this.hallBriefEl, this.wardrobeModalEl, this.seedModalEl].forEach(function (el) {
       if (!el) return; ["pointerdown", "mousedown", "click", "touchstart"].forEach(function (evt) { el.addEventListener(evt, function (e) { e.stopPropagation(); }); });
     });
 
     this.overlayEl.addEventListener("pointerdown", function (e) {
-      if (!self.cutsceneDone || self.bigMapOpen || self.wardrobeOpen || self.seedPickerOpen || self.hallBriefEl.style.display === "block") return;
-      self.isDraggingOrbit = true; self.lastPointerX = e.clientX; self.lastPointerY = e.clientY;
-    });
-    window.addEventListener("pointermove", function (e) {
-      if (!self.isDraggingOrbit) return;
-      var dx = e.clientX - self.lastPointerX, dy = e.clientY - self.lastPointerY; self.lastPointerX = e.clientX; self.lastPointerY = e.clientY;
-      if (self.cameraMode === "first") { self.firstYaw -= dx * 0.0055; self.firstPitch = Math.max(-0.65, Math.min(0.65, self.firstPitch - dy * 0.0045)); }
-      else { self.orbitYaw -= dx * 0.0075; self.orbitPitch = Math.max(0.16, Math.min(1.22, self.orbitPitch + dy * 0.006)); }
-    });
-    window.addEventListener("pointerup", function () { self.isDraggingOrbit = false; });
+    if (!self.cutsceneDone || self.bigMapOpen || self.wardrobeOpen || self.seedPickerOpen || self.failEndingOpen || self.endingEl.style.display === "block" || self.hallBriefEl.style.display === "block") return;
+    if (self.orbitPointerId !== null) return;
+    self.orbitPointerId = e.pointerId;
+    self.isDraggingOrbit = true; self.lastPointerX = e.clientX; self.lastPointerY = e.clientY;
+  });
+  window.addEventListener("pointermove", function (e) {
+    if (!self.isDraggingOrbit || (self.orbitPointerId !== null && e.pointerId !== self.orbitPointerId)) return;
+    var dx = e.clientX - self.lastPointerX, dy = e.clientY - self.lastPointerY; self.lastPointerX = e.clientX; self.lastPointerY = e.clientY;
+    if (self.cameraMode === "first") { self.firstYaw -= dx * 0.0055; self.firstPitch = Math.max(-0.65, Math.min(0.65, self.firstPitch - dy * 0.0045)); }
+    else { self.orbitYaw -= dx * 0.0075; self.orbitPitch = Math.max(0.16, Math.min(1.22, self.orbitPitch + dy * 0.006)); }
+  });
+  var endOrbit = function (e) {
+    if (self.orbitPointerId !== null && e && e.pointerId !== undefined && e.pointerId !== self.orbitPointerId) return;
+    self.isDraggingOrbit = false;
+    self.orbitPointerId = null;
+  };
+  window.addEventListener("pointerup", endOrbit);
+  window.addEventListener("pointercancel", endOrbit);
     this.overlayEl.addEventListener("wheel", function (e) { if (self.cameraMode === "first") return; e.preventDefault(); self.orbitDist = Math.max(18, Math.min(125, self.orbitDist + e.deltaY * 0.035)); }, { passive: false });
 
     this.minimapCanvas.addEventListener("click", function () { self.toggleBigMap(true); });
@@ -2022,18 +2223,27 @@ createTouchControls: function () {
     document.getElementById("opt-sfx").onchange = function (e) { self.sfxEnabled = e.target.checked; self.ensureAudio(); self.syncOceanSound(self.lastScene === "lobby"); if (self.sfxEnabled) self.playSfx("click"); };
     document.getElementById("opt-vol").oninput = function (e) { self.masterVolume = Number(e.target.value) / 100; document.getElementById("opt-vol-text").textContent = e.target.value + "%"; if (self.masterGain && self.audioCtx) self.masterGain.gain.setTargetAtTime(self.masterVolume, self.audioCtx.currentTime, 0.05); };
 
-    window.addEventListener("resize", function () { if (!self.renderer || !self.camera) return; self.camera.aspect = window.innerWidth / window.innerHeight; self.camera.updateProjectionMatrix(); self.renderer.setSize(window.innerWidth, window.innerHeight); });
-    window.addEventListener("orientationchange", function () {
-      setTimeout(function () {
-        if (!self.renderer || !self.camera) return;
-        self.camera.aspect = window.innerWidth / window.innerHeight;
-        self.camera.updateProjectionMatrix();
-        self.renderer.setSize(window.innerWidth, window.innerHeight);
-      }, 250);
-    });
+    var syncViewport = function () {
+    if (self.renderer && self.camera) {
+      self.camera.aspect = window.innerWidth / window.innerHeight;
+      self.camera.updateProjectionMatrix();
+      self.renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+    if (self.isTouchDevice) {
+      var inLobbyNow = (typeof GameState === "undefined" || (GameState.scene === "lobby" && !GameState.doorTransition)) && self.cutsceneDone;
+      self.syncTouchUI(inLobbyNow);
+    }
+  };
+  window.addEventListener("resize", syncViewport);
+  window.addEventListener("orientationchange", function () {
+    setTimeout(syncViewport, 250);
+    setTimeout(syncViewport, 600);
+  });
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", syncViewport);
     window.addEventListener("keydown", function (e) {
       var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
       if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (self.failEndingOpen || (self.endingEl && self.endingEl.style.display === "block")) return;
       if (typeof GameState !== "undefined" && GameState.scene !== "lobby") return;
       var k = e.key.toLowerCase(); self.keys[k] = true;
       if (k === "m") { e.preventDefault(); self.toggleBigMap(); return; }
@@ -2056,6 +2266,8 @@ createTouchControls: function () {
     document.getElementById("voxel-board-btn").onclick = function () { if (self.mode === "island") self.boardBoat(); else { self.playSfx("land"); self.placePlayerOnIsland(self.currentIslandIdx, 0, 20); } };
     document.getElementById("voxel-sail-home-btn").onclick = function () { self.mode = "boat"; if (self.playerTagSprite) self.playerTagSprite.visible = true; var home = self.islandDefs[0]; self.boatGroup.position.set(home.x, 0, home.z + home.radius + 8.0); self.playSfx("boat"); self.startBgm("outside"); };
     document.getElementById("voxel-replay-btn").onclick = function () { self.playSfx("click"); self.resetWholeGame(); };
+    document.getElementById("voxel-fail-retry-btn").onclick = function () { self.retryAfterFailure(); };
+  document.getElementById("voxel-fail-reset-btn").onclick = function () { self.playSfx("click"); self.resetWholeGame(); };
   },
 
   resolvePlayerCollisions: function (nx, nz, playerRadius) {
@@ -2112,7 +2324,8 @@ createTouchControls: function () {
       var foam = this.shoreFoams[sf];
       var wave = (Math.sin(t * 1.8 + foam.phase) + 1) * 0.5;
       foam.mesh.scale.setScalar(foam.baseScale + wave * 0.08);
-      foam.mesh.material.opacity = 0.22 + wave * 0.52;
+      var foamMax = this.isNightNow ? 0.22 : 0.74;
+      foam.mesh.material.opacity = (0.18 + wave * 0.82) * foamMax;
     }
     if (this.lighthouseBeamGroup && this.lighthouseBeamGroup.visible) {
       this.lighthouseBeamGroup.rotation.y = t * 0.75;
@@ -2183,7 +2396,7 @@ createTouchControls: function () {
       }
     }
 
-    if (!this.cutsceneDone || this.endingEl.style.display === "block" || this.bigMapOpen || this.wardrobeOpen || this.seedPickerOpen || this.hallBriefEl.style.display === "block") { this.nearbyPrompt = null; return; }
+    if (!this.cutsceneDone || this.failEndingOpen || this.endingEl.style.display === "block" || this.bigMapOpen || this.wardrobeOpen || this.seedPickerOpen || this.hallBriefEl.style.display === "block") { this.nearbyPrompt = null; return; }
 
     var inX = 0, inZ = 0;
     if (this.keys["w"] || this.keys["arrowup"]) inZ -= 1;
@@ -2263,9 +2476,14 @@ createTouchControls: function () {
           var nb = this.npcBoats[nbIdx];
           if (Math.hypot(this.boatGroup.position.x - nb.mesh.position.x, this.boatGroup.position.z - nb.mesh.position.z) < nb.radius + 4.2) {
             this.ramCooldown = 2.2;
+            this.lives = Math.max(0, this.lives - 1);
             this.spawnExplosion(this.boatGroup.position.x, this.boatGroup.position.y, this.boatGroup.position.z);
-            this.showToast("船隻撞毀爆炸！已重生在「" + this.islandDefs[0].name + "」（闖關進度已保留）");
-            this.placePlayerOnIsland(0, 0, 20);
+            if (this.lives <= 0) {
+              this.triggerFailureEnding("ship");
+            } else {
+              this.showToast("船隻受損！剩餘生命 " + this.lives + "/" + this.maxLives + "，已返回主島");
+              this.placePlayerOnIsland(0, 0, 20);
+            }
             break;
           }
         }
@@ -2323,16 +2541,30 @@ createTouchControls: function () {
     this.topBarEl.style.display = showLobbyUi ? "flex" : "none";
     this.hudEl.style.display = showLobbyUi ? "flex" : "none";
     this.minimapEl.style.display = showLobbyUi ? "flex" : "none";
-    if (!inLobby) { this.endingEl.style.display = "none"; this.bigMapEl.style.display = "none"; this.wardrobeModalEl.style.display = "none"; this.seedModalEl.style.display = "none"; this.hallBriefEl.style.display = "none"; this.bigMapOpen = false; this.wardrobeOpen = false; this.seedPickerOpen = false; }
+    if (!inLobby) {
+      this.endingEl.style.display = "none";
+      this.bigMapEl.style.display = "none";
+      this.wardrobeModalEl.style.display = "none";
+      this.seedModalEl.style.display = "none";
+      this.hallBriefEl.style.display = "none";
+      this.bigMapOpen = false;
+      this.wardrobeOpen = false;
+      this.seedPickerOpen = false;
+      if (!this.failEndingOpen && this.failEndingEl) this.failEndingEl.style.display = "none";
+    }
 
     var stamps = this.getFiveStampCount(), sailBtn = document.getElementById("voxel-sail-home-btn");
     if (sailBtn) sailBtn.style.display = stamps >= 5 && this.currentIslandIdx !== 0 ? "inline-block" : "none";
     if (this.podiumBeacon) this.podiumBeacon.material.opacity = stamps >= 5 ? 0.45 : 0;
 
     var cur = this.islandDefs[this.currentIslandIdx] || this.islandDefs[0];
-    document.getElementById("voxel-hud-status").textContent = (this.mode === "boat" ? "航行中" : cur.name) + "｜印章 " + stamps + "/5｜農作 " + this.inventory.crops;
+    var hearts = "";
+    for (var hi = 0; hi < this.maxLives; hi += 1) hearts += (hi < this.lives ? "❤️" : "🖤");
+    document.getElementById("voxel-hud-status").textContent =
+      (this.mode === "boat" ? "航行中" : cur.name) +
+      "｜印章 " + stamps + "/5｜" + hearts + "｜農作 " + this.inventory.crops;
 
-    if (this.nearbyPrompt && showLobbyUi && !this.bigMapOpen && !this.wardrobeOpen && !this.seedPickerOpen) {
+    if (this.nearbyPrompt && showLobbyUi && !this.bigMapOpen && !this.wardrobeOpen && !this.seedPickerOpen && !this.failEndingOpen && this.endingEl.style.display !== "block") {
       this.interactEl.style.display = "flex"; document.getElementById("voxel-interact-text").textContent = this.nearbyPrompt.label;
     } else this.interactEl.style.display = "none";
 
@@ -2349,7 +2581,13 @@ createTouchControls: function () {
     this.lastTimerTick = now;
     if (this.gameTimerRunning && !this.gameTimerFinished) {
       this.gameTimerSec += timerDt;
-      this.updateTimerUI();
+      if (this.timeLimitSec > 0 && this.gameTimerSec >= this.timeLimitSec) {
+        this.gameTimerSec = this.timeLimitSec;
+        this.updateTimerUI();
+        this.triggerFailureEnding("timeout");
+      } else {
+        this.updateTimerUI();
+      }
     }
 
     this.syncUI();
