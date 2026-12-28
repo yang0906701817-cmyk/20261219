@@ -1935,14 +1935,18 @@ createTouchControls: function () {
     else if (p.type === "boat") this.boardBoat();
     else if (p.type === "hall" && p.def) this.openHallBrief(p.def);
     else if (p.type === "podium" && this.getFiveStampCount() >= 5) {
-      this.gameTimerRunning = false;
-      this.gameTimerFinished = true;
-      this.updateTimerUI();
-      var endTimeEl = document.getElementById("voxel-ending-time");
-      if (endTimeEl) endTimeEl.textContent = "總通關時間：" + this.formatGameTime(this.gameTimerSec);
-      this.playSfx("win");
-      this.endingEl.style.display = "block";
-    }
+   var wasFinished = this.gameTimerFinished;
+   this.gameTimerRunning = false;
+   this.gameTimerFinished = true;
+   this.updateTimerUI();
+   var endTimeEl = document.getElementById("voxel-ending-time");
+   if (endTimeEl) endTimeEl.textContent = "總通關時間：" + this.formatGameTime(this.gameTimerSec);
+   if (!wasFinished && typeof Multiplayer !== "undefined" && Multiplayer.submitScore) {
+     Multiplayer.submitScore(this.gameTimerSec);
+   }
+   this.playSfx("win");
+   this.endingEl.style.display = "block";
+ }
   },
 
   resetWholeGame: function () {
@@ -2028,6 +2032,8 @@ createTouchControls: function () {
       }, 250);
     });
     window.addEventListener("keydown", function (e) {
+      var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (typeof GameState !== "undefined" && GameState.scene !== "lobby") return;
       var k = e.key.toLowerCase(); self.keys[k] = true;
       if (k === "m") { e.preventDefault(); self.toggleBigMap(); return; }
@@ -2041,8 +2047,11 @@ createTouchControls: function () {
         else self.triggerInteract();
       }
     }, true);
-    window.addEventListener("keyup", function (e) { self.keys[e.key.toLowerCase()] = false; }, true);
-
+    window.addEventListener("keyup", function (e) {
+      var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      self.keys[e.key.toLowerCase()] = false;
+    }, true);
     document.getElementById("voxel-interact-btn").onclick = function () { self.triggerInteract(); };
     document.getElementById("voxel-board-btn").onclick = function () { if (self.mode === "island") self.boardBoat(); else { self.playSfx("land"); self.placePlayerOnIsland(self.currentIslandIdx, 0, 20); } };
     document.getElementById("voxel-sail-home-btn").onclick = function () { self.mode = "boat"; if (self.playerTagSprite) self.playerTagSprite.visible = true; var home = self.islandDefs[0]; self.boatGroup.position.set(home.x, 0, home.z + home.radius + 8.0); self.playSfx("boat"); self.startBgm("outside"); };
