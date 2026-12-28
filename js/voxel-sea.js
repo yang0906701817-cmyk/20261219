@@ -546,13 +546,21 @@ var VoxelSea = {
 
   finishIntroCutscene: function () {
     if (this.cutsceneTimer) { clearInterval(this.cutsceneTimer); this.cutsceneTimer = null; }
-    this.cutsceneDone = true; this.introCutsceneEl.style.display = "none";
+    this.cutsceneDone = true;
+    this.introCutsceneEl.style.display = "none";
+    if (typeof GameState !== "undefined") {
+      GameState.scene = "lobby";
+      GameState.doorTransition = false;
+    }
+    if (typeof this.maxLives === "number") this.lives = this.maxLives;
+    this.failEndingOpen = false;
     this.gameTimerSec = 0;
     this.gameTimerFinished = false;
-    this.gameTimerRunning = true;
-    this.lastTimerTick = performance.now();
+    this.gameTimerRunning = false; // 等畫面真的進到 3D 主島後再開始計時
     this.updateTimerUI();
-    this.ensureAudio(); this.playSfx("click"); this.startBgm("outside"); this.syncOceanSound(true);
+    this.ensureAudio();
+    this.playSfx("click");
+    this.syncOceanSound(true);
   },
 
   createUI: function () {
@@ -2154,7 +2162,7 @@ createTouchControls: function () {
   },
   bindEvents: function () {
     var self = this;
-    [this.topBarEl, this.hudEl, this.interactEl, this.endingEl, this.failEndingEl, this.minimapEl, this.bigMapEl, this.hallBriefEl, this.wardrobeModalEl, this.seedModalEl].forEach(function (el) {
+    [this.topBarEl, this.hudEl, this.interactEl, this.endingEl, this.failEndingEl, this.minimapEl, this.bigMapEl, this.hallBriefEl, this.wardrobeModalEl, this.seedModalEl, this.introCutsceneEl].forEach(function (el) {
       if (!el) return; ["pointerdown", "mousedown", "click", "touchstart"].forEach(function (evt) { el.addEventListener(evt, function (e) { e.stopPropagation(); }); });
     });
 
@@ -2534,24 +2542,14 @@ createTouchControls: function () {
     this.overlayEl.style.display = inLobby ? "block" : "none";
     var p5Canvas = document.querySelector("canvas.p5Canvas"); if (p5Canvas) p5Canvas.style.visibility = inLobby ? "hidden" : "visible";
 
-    // 計時器於整個遊戲（包含 3D 主世界與 5 大關卡）皆保持顯示
-    if (this.timerEl) this.timerEl.style.display = this.cutsceneDone ? "flex" : "none";
-
-    var showLobbyUi = inLobby && this.cutsceneDone;
-    this.topBarEl.style.display = showLobbyUi ? "flex" : "none";
-    this.hudEl.style.display = showLobbyUi ? "flex" : "none";
-    this.minimapEl.style.display = showLobbyUi ? "flex" : "none";
-    if (!inLobby) {
-      this.endingEl.style.display = "none";
-      this.bigMapEl.style.display = "none";
-      this.wardrobeModalEl.style.display = "none";
-      this.seedModalEl.style.display = "none";
-      this.hallBriefEl.style.display = "none";
-      this.bigMapOpen = false;
-      this.wardrobeOpen = false;
-      this.seedPickerOpen = false;
-      if (!this.failEndingOpen && this.failEndingEl) this.failEndingEl.style.display = "none";
+    // 等前導動畫結束且真正進入 3D 主島後，才顯示並啟動全程計時器
+    if (this.cutsceneDone && inLobby && !this.gameTimerRunning && !this.gameTimerFinished && !this.failEndingOpen && (!this.endingEl || this.endingEl.style.display !== "block")) {
+      this.gameTimerSec = 0;
+      this.gameTimerRunning = true;
+      this.lastTimerTick = performance.now();
+      this.updateTimerUI();
     }
+    if (this.timerEl) this.timerEl.style.display = (this.cutsceneDone && (this.gameTimerRunning || this.gameTimerFinished)) ? "flex" : "none";
 
     var stamps = this.getFiveStampCount(), sailBtn = document.getElementById("voxel-sail-home-btn");
     if (sailBtn) sailBtn.style.display = stamps >= 5 && this.currentIslandIdx !== 0 ? "inline-block" : "none";
